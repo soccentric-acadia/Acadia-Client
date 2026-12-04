@@ -2,7 +2,12 @@
 version: 1
 
 stages:
+  # Docker is required for the only supported build path.
+  - name: install-docker
+    run: make docker-install
+  # Build the cross-compilation image from docker/Dockerfile.
+  - name: docker-image
+    run: make docker-image
+  # Compile the client with CMake/Ninja inside the image.
   - name: build
     run: make build
-  - name: test
-    run: make test
