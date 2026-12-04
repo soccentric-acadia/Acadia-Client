@@ -7,7 +7,7 @@
 # /workspace.  The Docker image is built automatically from docker/Dockerfile
 # the first time it is needed (see the docker-image target).
 
-.DEFAULT_GOAL := all
+.DEFAULT_GOAL := help
 
 .PHONY: all build clean test version help
 .PHONY: docker-build docker-configure docker-clean docker-shell docker-install docker-image docker-test
