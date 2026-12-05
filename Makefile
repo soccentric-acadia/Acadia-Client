@@ -56,15 +56,31 @@ test: docker-test ## Run tests in Docker (ARM64 via QEMU)
 # -t: allocate a pseudo-TTY so Ctrl-C (SIGINT) is forwarded to the container
 # --init: use tini as PID 1 to properly propagate signals to child processes (e.g. ninja)
 # ccache volume: persist compilation cache across docker runs
-DOCKER_RUN := docker run --rm -t --init --platform linux/arm64 -v $(ACADIA_ROOT):/workspace -v ccache-acadia-client:/home/builder/.ccache $(DOCKER_IMAGE) bash -c
+# Only ask for a TTY when there is one, so CI/basecamp runs work unattended.
+DOCKER_TTY := $(shell [ -t 0 ] && echo -t)
+DOCKER_RUN := docker run --rm $(DOCKER_TTY) --init --platform linux/arm64 -v $(ACADIA_ROOT):/workspace -v ccache-acadia-client:/home/builder/.ccache $(DOCKER_IMAGE) bash -c
 
-docker-install: ## Install Docker if not present
-	@if ! command -v docker > /dev/null 2>&1; then \
-		echo "Docker not found. Installing Docker..."; \
-		sudo apt update && sudo apt install -y docker.io; \
-	else \
-		echo "Docker is already installed."; \
-	fi
+# Host prerequisites. Never uses sudo: Docker must already be installed and
+# the current user must be in the docker group. Everything else (buildx,
+# emulation, toolchains) is fetched through Docker into $$HOME.
+.PHONY: setup docker-install
+setup: docker-install ## Prepare host: Docker access, buildx, emulation (no sudo)
+	@docker buildx version >/dev/null 2>&1 || { \
+		echo "Installing docker buildx plugin into $$HOME/.docker/cli-plugins..."; \
+		mkdir -p "$$HOME/.docker/cli-plugins" && \
+		c=$$(docker create docker/buildx-bin /buildx) && \
+		docker cp "$$c:/buildx" "$$HOME/.docker/cli-plugins/docker-buildx" && \
+		docker rm "$$c" >/dev/null; }
+	@[ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] || docker run --privileged --rm tonistiigi/binfmt --install arm64
+	@[ -d ../Acadia-HAL ] || { echo "Fetching soccentric-acadia/Acadia-HAL into ../Acadia-HAL..."; \
+		if command -v git >/dev/null 2>&1; then git clone --depth 1 https://github.com/soccentric-acadia/Acadia-HAL.git ../Acadia-HAL; \
+		else mkdir -p ../Acadia-HAL && { curl -fsSL https://github.com/soccentric-acadia/Acadia-HAL/archive/HEAD.tar.gz 2>/dev/null || \
+		     wget -qO- https://github.com/soccentric-acadia/Acadia-HAL/archive/HEAD.tar.gz; } | tar xz --strip-components=1 -C ../Acadia-HAL; fi; }
+	@echo "Host is ready."
+
+docker-install: ## Verify Docker is installed and usable without sudo
+	@command -v docker >/dev/null 2>&1 || { echo "ERROR: Docker is not installed. Ask an admin to install it and add $$(id -un) to the docker group."; exit 1; }
+	@docker info >/dev/null 2>&1 || { echo "ERROR: cannot reach the Docker daemon as $$(id -un). Add this user to the docker group."; exit 1; }
 
 docker-image: docker-install ## Build Docker image from docker/Dockerfile if it does not exist
 	@if ! docker image inspect $(DOCKER_IMAGE) >/dev/null 2>&1; then \
@@ -125,8 +141,8 @@ cppcheck: docker-image ## Run static analysis with cppcheck (in Docker)
 
 setup-completion:
 	@echo "Setting up bash completion for make..."
-	@if ! grep -q "source $(PWD)/make_completion.bash" ~/.bashrc; then \
-		echo "source $(PWD)/make_completion.bash" >> ~/.bashrc; \
+	@if ! grep -q "source $(CURDIR)/make_completion.bash" ~/.bashrc; then \
+		echo "source $(CURDIR)/make_completion.bash" >> ~/.bashrc; \
 		echo "Added completion to ~/.bashrc. Restart your shell or run 'source ~/.bashrc' to activate."; \
 	else \
 		echo "Completion already set up in ~/.bashrc."; \
